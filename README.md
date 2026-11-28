@@ -5,6 +5,32 @@ Também não irei mostrar passos feitos anteriormente, como mostrar uma criaçã
 
 O desenvolvimento foi realizado com ROS 2 Jazzy em um container Docker, utilizando o VS Code para edição dos arquivos e terminais separados.
 
+## Sumário
+
+- [1. Criação do pacote Python](#1-criação-do-pacote-python)
+- [2. Criação do primeiro Node](#2-criação-do-primeiro-node)
+- [3. Implementação do Publisher](#3-implementação-do-publisher)
+- [4. Implementação do Subscriber](#4-implementação-do-subscriber)
+- [5. Comunicação entre Publisher e Subscriber](#5-comunicação-entre-publisher-e-subscriber)
+- [6. Visualização da comunicação com rqt_graph](#6-visualização-da-comunicação-com-rqt_graph)
+- [7. Execução simultânea de múltiplos Nodes e remapeamento](#7-execução-simultânea-de-múltiplos-nodes-e-remapeamento)
+- [8. Atividade Prática 02: comunicação com tópicos e contador acumulador](#8-atividade-prática-02-comunicação-com-tópicos-e-contador-acumulador)
+  - [8.1. Node `number_publisher`](#81-node-number_publisher)
+  - [8.2. Node `number_counter`](#82-node-number_counter)
+  - [8.3. Execução e verificação](#83-execução-e-verificação)
+- [9. Implementação do Service Server](#9-implementação-do-service-server)
+- [10. Implementação do Service Client sem OOP](#10-implementação-do-service-client-sem-oop)
+- [11. Implementação do Service Client com OOP](#11-implementação-do-service-client-com-oop)
+- [12. Criação do pacote de interfaces personalizadas](#12-criação-do-pacote-de-interfaces-personalizadas)
+- [13. Criação e uso de uma Message personalizada](#13-criação-e-uso-de-uma-message-personalizada)
+- [14. Criação de um Service personalizado](#14-criação-de-um-service-personalizado)
+- [15. Atividade Prática 04: interfaces customizadas com Topic e Service](#15-atividade-prática-04-interfaces-customizadas-com-topic-e-service)
+  - [15.1. Interfaces personalizadas](#151-interfaces-personalizadas)
+  - [15.2. Node `led_panel`](#152-node-led_panel)
+  - [15.3. Node `battery`](#153-node-battery)
+  - [15.4. Compilação e execução](#154-compilação-e-execução)
+- [Atualização do registro](#atualização-do-registro)
+
 ## 1. Criação do pacote Python
 
 O pacote `my_py_pkg` foi criado no workspace ROS 2 com o sistema de build `ament_python` e a dependência inicial `rclpy`.
@@ -180,6 +206,314 @@ ros2 topic echo /number_count
 Durante o trecho registrado, os valores observados foram `6`, `8`, `10`, `12`, `14`, `16`, `18` e `20`. A sequência confirma que o contador acumula o valor `2` recebido a cada publicação.
 
 ![Execução dos Nodes number_publisher e number_counter e monitoramento de number_count](images/18-execucao-number-publisher-counter.jpg)
+
+## 9. Implementação do Service Server
+
+Diferente dos Topics, em que um Publisher envia mensagens continuamente a quem estiver inscrito, um Service funciona no modelo de requisição e resposta: o Client envia uma Request e o Server devolve uma Response.
+
+```text
+Client  →  Request (a, b)  →  Server
+Client  ←  Response (sum)  ←  Server
+```
+
+Foi criado o Node `add_two_ints_server`, responsável por oferecer o Service `add_two_ints`, que recebe dois números inteiros e retorna a soma deles. O Service foi configurado com as seguintes características:
+
+| Elemento | Configuração |
+|---|---|
+| Nome do Node | `add_two_ints_server` |
+| Tipo de Service | `example_interfaces/srv/AddTwoInts` |
+| Nome do Service | `add_two_ints` |
+| Request | `a` e `b` |
+| Response | `sum` |
+| Método de tratamento | `callback_add_two_ints()` |
+
+O tipo do Service é importado de `example_interfaces.srv`, e não de `example_interfaces.msg`, como nos Topics. O `AddTwoInts` define a estrutura da comunicação: `AddTwoInts.Request`, com os campos `a` e `b`, e `AddTwoInts.Response`, com o campo `sum`.
+
+![Import do tipo AddTwoInts](images/21-import-do-tipo-addtwoints.jpg)
+
+A classe `AddTwoIntsServerNode` herda de `Node` e, no construtor, cria o Service com `create_service()`, que recebe três argumentos: o tipo do Service (`AddTwoInts`), o nome do Service (`add_two_ints`) e o callback (`callback_add_two_ints`), executado a cada requisição recebida. Em seguida, uma mensagem informa que o Service está pronto para receber requisições.
+
+O callback recebe dois parâmetros, `request` e `response`. Ele soma `request.a` e `request.b`, armazena o resultado em `response.sum`, registra a operação no terminal e devolve `response`. O retorno é obrigatório, pois é ele que envia a resposta de volta ao Client.
+
+![Implementação do AddTwoIntsServerNode](images/22-implementacao-do-service-server.jpg)
+
+O executável `add_two_ints_server_executable` foi registrado no `setup.py`.
+
+## 10. Implementação do Service Client sem OOP
+
+Foi criado o Node `add_two_ints_client_no_oop`, responsável por enviar uma requisição ao Service `add_two_ints` e exibir o resultado. Nessa versão, não foi criada uma classe: o Node é instanciado diretamente na função `main()` com `Node("add_two_ints_client_no_oop")`, e toda a lógica ocorre de forma sequencial dentro dela.
+
+O Client é criado com `create_client()`, que recebe o tipo e o nome do Service, os mesmos utilizados no Server. Em seguida, o laço `while not client.wait_for_service(1.0)` aguarda até 1 segundo pela disponibilidade do Service e, enquanto ele não estiver disponível, registra um aviso e tenta novamente. Isso evita o envio de uma requisição a um Server que ainda não foi iniciado.
+
+![Criação do Client e espera pelo Service](images/23-criacao-do-client-e-espera-pelo-service.jpg)
+
+Com o Service disponível, a requisição é montada: `AddTwoInts.Request()` cria o objeto da requisição, e os campos `a` e `b` recebem os valores `10` e `2`. O método `client.call_async(request)` envia a requisição sem bloquear a execução e retorna um `future`, que representa a resposta ainda pendente. Já `rclpy.spin_until_future_complete(node, future)` mantém o Node processando eventos até que a resposta chegue.
+
+Quando o `future` é concluído, `future.result()` retorna a resposta, e o valor de `sum` é exibido no terminal. Por fim, `rclpy.shutdown()` encerra o Node.
+
+![Requisição e resposta no Client sem OOP](images/24-requisicao-e-resposta-no-client-sem-oop.jpg)
+
+Após o registro do executável `add_two_ints_client_no_oop_executable` no `setup.py`, o pacote foi recompilado. O Server e o Client foram executados em terminais separados:
+
+```bash
+ros2 run my_py_pkg add_two_ints_server_executable
+ros2 run my_py_pkg add_two_ints_client_no_oop_executable
+```
+
+O Server registrou a requisição recebida e o Client exibiu o resultado `10 + 2 = 12`, retornando ao terminal em seguida.
+
+![Execução do Server e do Client sem OOP](images/25-execucao-do-server-e-client-sem-oop.jpg)
+
+## 11. Implementação do Service Client com OOP
+
+Foi criado o Node `add_two_ints_client`, que realiza a mesma operação do Client anterior, agora organizado na classe `AddTwoIntsClient`, que herda de `Node`. Nessa versão, o Client pode enviar várias requisições em sequência sem bloquear a execução.
+
+No construtor, `super().__init__("add_two_ints_client")` define o nome do Node, e `self.create_client(AddTwoInts, "add_two_ints")` cria o Client. Ele é armazenado no atributo `client_` para poder ser utilizado pelos demais métodos da classe.
+
+![Construtor do Client com OOP](images/26-construtor-do-client-com-oop.jpg)
+
+Foi importado o `partial`, da biblioteca padrão `functools`. Ele cria uma nova função com alguns argumentos já preenchidos, e foi necessário porque o callback que trata a resposta precisa conhecer a requisição que a originou, mas recebe automaticamente apenas o `future`.
+
+![Import do functools.partial](images/27-import-do-functools-partial.jpg)
+
+O método `call_add_two_ints_service(a, b)` concentra o envio da requisição. Ele aguarda a disponibilidade do Service, como na versão anterior, cria a `Request` com os valores recebidos em `a` e `b` e a envia com `call_async()`. Em vez de bloquear até a resposta chegar, o método registra um callback com `future.add_done_callback()`, executado automaticamente quando a resposta estiver pronta. O uso de `partial(self.callback_call_add_two_ints, request=request)` repassa a requisição enviada ao callback, junto com o `future`.
+
+![Método call_add_two_ints_service](images/28-metodo-call-add-two-ints-service.jpg)
+
+O callback `callback_call_add_two_ints()` recebe o `future` e a `request`. Ele obtém a resposta com `future.result()` e exibe no terminal o resultado da soma, utilizando `request.a` e `request.b` para mostrar quais valores foram somados e `response.sum` para o resultado.
+
+![Callback do Client com OOP](images/29-callback-do-client-com-oop.jpg)
+
+Na função `main()`, o Node é criado e `call_add_two_ints_service()` é chamado três vezes, com os valores `(10, 2)`, `(5, 3)` e `(6, 7)`. Como o envio é assíncrono, as três requisições são enviadas em sequência, sem esperar a resposta de cada uma. Depois disso, `rclpy.spin(node)` mantém o Node em execução para que os callbacks sejam chamados quando as respostas chegarem. É nesse cenário que o `partial` se mostra útil: cada callback sabe a qual requisição a sua resposta corresponde.
+
+![Múltiplas requisições no main](images/30-multiplas-requisicoes-no-main.jpg)
+
+O executável `add_two_ints_client_executable` foi registrado no `setup.py`, e o Server e o Client foram executados em terminais separados:
+
+```bash
+ros2 run my_py_pkg add_two_ints_server_executable
+ros2 run my_py_pkg add_two_ints_client_executable
+```
+
+O Server recebeu e registrou as três requisições, e o Client exibiu os três resultados correspondentes: `10 + 2 = 12`, `5 + 3 = 8` e `6 + 7 = 13`.
+
+![Execução do Server e do Client com OOP](images/31-execucao-do-server-e-client-com-oop.jpg)
+
+As duas versões do Client diferem principalmente na forma de esperar a resposta:
+
+| Aspecto | Client sem OOP | Client com OOP |
+|---|---|---|
+| Estrutura | Tudo na função `main()` | Classe `AddTwoIntsClient`, que herda de `Node` |
+| Espera pela resposta | `rclpy.spin_until_future_complete()` aguarda a resposta antes de continuar | Callback registrado com `add_done_callback()`, chamado quando a resposta chega |
+| Encerramento | O Node é encerrado após receber a resposta | O Node permanece em `rclpy.spin()` |
+| Requisições no exemplo | Uma (`10 + 2`) | Três (`10 + 2`, `5 + 3` e `6 + 7`) |
+
+## 12. Criação do pacote de interfaces personalizadas
+
+Até aqui, os exemplos utilizaram tipos do pacote `example_interfaces`, voltado a testes e aprendizado. Em uma aplicação real, o ideal é criar interfaces próprias, com nomes e campos que representem o significado dos dados. Para isso, foi criado um pacote dedicado apenas a interfaces, o `my_robot_interfaces`, cujo nome segue a convenção de começar com o nome do robô e terminar com `_interfaces`. Manter as interfaces em um pacote separado também evita dependências cruzadas entre os pacotes que as utilizam.
+
+```bash
+cd /ros2_ws/src
+ros2 pkg create my_robot_interfaces
+```
+
+Como o pacote não possui código-fonte, as pastas `include/` e `src/`, geradas por padrão, foram removidas. Foi criada a pasta `msg/`, para as Messages e, mais adiante, a pasta `srv/`, para os Services.
+
+No `package.xml`, foram adicionadas três linhas:
+
+| Linha | Função |
+|---|---|
+| `<buildtool_depend>rosidl_default_generators</buildtool_depend>` | Ferramenta de build que gera o código das interfaces (Python, C++ etc.) a partir das suas definições |
+| `<exec_depend>rosidl_default_runtime</exec_depend>` | Dependência de execução necessária para utilizar as interfaces geradas |
+| `<member_of_group>rosidl_interface_packages</member_of_group>` | Indica que o pacote pertence ao grupo de pacotes de interfaces |
+
+![Configuração do package.xml do pacote de interfaces](images/32-package-xml-do-pacote-de-interfaces.jpg)
+
+No `CMakeLists.txt`, também foram adicionados três elementos:
+
+| Comando | Função |
+|---|---|
+| `find_package(rosidl_default_generators REQUIRED)` | Localiza o gerador de código das interfaces |
+| `rosidl_generate_interfaces(${PROJECT_NAME} ...)` | Gera as interfaces listadas: o primeiro argumento é o nome do projeto e, em seguida, cada interface é escrita em uma linha, entre aspas e sem vírgulas |
+| `ament_export_dependencies(rosidl_default_runtime)` | Exporta a dependência de execução para os pacotes que utilizarem as interfaces |
+
+Os textos de exemplo dentro de `rosidl_generate_interfaces()` são apenas um modelo e foram substituídos pelos caminhos das interfaces criadas, como mostrado nas próximas seções.
+
+![Configuração do CMakeLists.txt do pacote de interfaces](images/33-cmakelists-do-pacote-de-interfaces.jpg)
+
+## 13. Criação e uso de uma Message personalizada
+
+Foi criada a Message `HardwareStatus`, na pasta `msg/` do pacote, para representar o estado do hardware de um robô. Cada linha da definição declara um campo, escrito na forma `tipo nome`:
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `temperature` | `float64` | Temperatura |
+| `are_motors_ready` | `bool` | Indica se os motores estão prontos |
+| `debug_message` | `string` | Mensagem de depuração |
+
+O nome do arquivo usa CamelCase e a extensão `.msg`, enquanto os nomes dos campos usam letras minúsculas separadas por `_`.
+
+![Definição da Message HardwareStatus](images/34-definicao-da-message-hardwarestatus.jpg)
+
+O arquivo não é compilado automaticamente, por isso foi adicionado à função `rosidl_generate_interfaces()` com o caminho relativo `msg/HardwareStatus.msg`. Por estar na pasta `msg/` e ter a extensão `.msg`, o ROS 2 identifica o arquivo como uma Message. Ao compilar o pacote, o sistema de build gera o código Python e C++ da interface, que pode então ser importado como qualquer outro tipo de mensagem.
+
+![Registro da Message no CMakeLists.txt](images/35-registro-da-message-no-cmakelists.jpg)
+
+Para utilizar a Message, foi criado no pacote `my_py_pkg` o Node `hardware_status_publisher`, responsável por publicar periodicamente o estado do hardware. Como o `my_py_pkg` passou a depender do novo pacote, `my_robot_interfaces` foi declarado com `<depend>` no `package.xml`, da mesma forma que `example_interfaces`, e o executável `hardware_status_publisher_executable` foi registrado no `setup.py`.
+
+O import segue o mesmo padrão dos tipos de `example_interfaces`: `from my_robot_interfaces.msg import HardwareStatus`. Ele é formado pelo nome do pacote, por `msg` e pelo nome da interface.
+
+![Import da Message HardwareStatus](images/36-import-da-message-no-node-python.jpg)
+
+O Publisher foi configurado com as seguintes características:
+
+| Elemento | Configuração |
+|---|---|
+| Nome do Node | `hardware_status_publisher` |
+| Tipo de mensagem | `my_robot_interfaces/msg/HardwareStatus` |
+| Topic | `hardware_status` |
+| Profundidade da fila | `10` |
+| Timer | `1 segundo` (1 Hz) |
+| Método de publicação | `publish_hw_status()` |
+
+A cada segundo, o método `publish_hw_status()` cria uma mensagem `HardwareStatus`, preenche os três campos (`temperature` com `25.0`, `are_motors_ready` com `True` e `debug_message` com `All systems operational`) e a publica no Topic `hardware_status`.
+
+![Implementação do HardwareStatusPublisherNode](images/37-implementacao-do-hardware-status-publisher.jpg)
+
+O Publisher foi executado e, em outro terminal, o Topic foi monitorado com `ros2 topic echo`:
+
+```bash
+ros2 run my_py_pkg hardware_status_publisher_executable
+ros2 topic echo /hardware_status
+```
+
+O terminal do Publisher exibiu a mensagem de inicialização, e o `echo` passou a mostrar os três campos da Message a cada publicação, com as mensagens separadas por `---`.
+
+![Execução do hardware_status_publisher e monitoramento do Topic](images/38-execucao-do-hardware-status-publisher.jpg)
+
+## 14. Criação de um Service personalizado
+
+A criação de um Service segue os mesmos passos da Message, mas o arquivo é criado na pasta `srv/` e usa a extensão `.srv`. Foi criado o Service `ComputeRectangleArea`, que recebe o comprimento e a largura de um retângulo e retorna a sua área. Como o Service representa uma ação ou cálculo, o nome começa com um verbo (`Compute`).
+
+A definição é dividida em duas partes pelo separador `---`, que deve estar presente em todo arquivo `.srv`:
+
+| Parte | Campo | Tipo |
+|---|---|---|
+| Request | `length` | `float64` |
+| Request | `width` | `float64` |
+| Response | `area` | `float64` |
+
+![Definição do Service ComputeRectangleArea](images/39-definicao-do-service-computerectanglearea.jpg)
+
+O arquivo foi adicionado à mesma função `rosidl_generate_interfaces()`, com o caminho `srv/ComputeRectangleArea.srv`, logo abaixo da Message e também sem vírgula entre as linhas.
+
+![Registro do Service no CMakeLists.txt](images/40-registro-do-service-no-cmakelists.jpg)
+
+Após recompilar o pacote, a definição do Service foi consultada com `ros2 interface show`:
+
+```bash
+ros2 interface show my_robot_interfaces/srv/ComputeRectangleArea
+```
+
+O comando recebe o nome da interface no formato `<pacote>/srv/<Nome>` (ou `msg`, no caso de Messages) e exibe os campos da Request, o separador `---` e os campos da Response. Isso confirma que o Service foi gerado e está disponível no ambiente.
+
+![Consulta da definição do Service com ros2 interface show](images/41-introspeccao-do-service-com-ros2-interface-show.jpg)
+
+## 15. Atividade Prática 04: interfaces customizadas com Topic e Service
+
+Nesta atividade, foram criadas interfaces personalizadas para simular um painel de LEDs controlado pelo estado de uma bateria. O Node `led_panel` gerencia o estado de três LEDs e o publica em um Topic, enquanto o Node `battery` simula o ciclo de carga e, em cada etapa, solicita a alteração de um LED por meio de um Service.
+
+A bateria inicia cheia, descarrega após 4 segundos e leva 6 segundos para recarregar completamente, repetindo o ciclo. O LED 3 do painel é o indicador da bateria: é ligado quando a bateria descarrega e desligado quando ela termina de recarregar. A atividade estabelece o seguinte fluxo:
+
+```text
+/set_led_client  →  /set_led  →  /led_panel  →  /led_panel_state
+     Client         Service    Server/Publisher       Topic
+```
+
+### 15.1. Interfaces personalizadas
+
+Foram criadas duas interfaces no pacote `my_robot_interfaces`: a Message `LedPanelState`, que representa o estado do painel, e o Service `SetLed`, utilizado para ligar ou desligar um LED.
+
+A Message `LedPanelState` possui um único campo, `int64[] led_states`. O sufixo `[]` indica um array de tamanho variável, que em Python é representado por uma lista. Cada posição guarda o estado de um LED, sendo `0` para desligado e `1` para ligado.
+
+![Definição da Message LedPanelState](images/42-definicao-da-message-ledpanelstate.jpg)
+
+O Service `SetLed` foi definido da seguinte forma:
+
+| Parte | Campo | Tipo | Descrição |
+|---|---|---|---|
+| Request | `led_number` | `int64` | Número do LED a ser alterado |
+| Request | `state` | `int64` | Novo estado do LED |
+| Response | `success` | `bool` | Indica se a operação foi realizada |
+
+![Definição do Service SetLed](images/43-definicao-do-service-setled.jpg)
+
+As duas interfaces foram adicionadas à função `rosidl_generate_interfaces()` do `CMakeLists.txt`, abaixo das interfaces anteriores.
+
+![Registro das interfaces no CMakeLists.txt](images/44-registro-das-interfaces-no-cmakelists.jpg)
+
+### 15.2. Node `led_panel`
+
+Foi criado o Node `led_panel`, que combina um Publisher e um Service Server:
+
+| Elemento | Configuração |
+|---|---|
+| Nome do Node | `led_panel` |
+| Estado inicial | `[0, 0, 0]` (três LEDs desligados) |
+| Publisher | `LedPanelState` no Topic `led_panel_state`, com fila `10` |
+| Timer | `1 segundo`, chamando `publish_led_states()` |
+| Service Server | `SetLed` com o nome `set_led`, tratado por `callback_set_led()` |
+
+O estado dos LEDs é mantido na lista `led_states_`. A cada segundo, o método `publish_led_states()` copia essa lista para o campo `led_states` de uma mensagem `LedPanelState` e a publica.
+
+O callback `callback_set_led()` trata as requisições do Service. Como o LED 3 é o indicador da bateria, a requisição só é aceita se `led_number` for `3` e `state` for `0` ou `1`. Quando isso não acontece, a resposta é `success = False` e o estado dos LEDs não é alterado. Quando a requisição é válida, a posição `led_number - 1` da lista recebe o valor de `state`, já que os LEDs são numerados a partir de `1` e a lista começa no índice `0`, e a resposta é `success = True`. Nos dois casos, o callback devolve `response`.
+
+![Implementação do LEDPanelNode](images/45-implementacao-do-led-panel.jpg)
+
+### 15.3. Node `battery`
+
+Foi criado o Node `battery`, implementado no arquivo `battery.py` e registrado no ROS 2 com o nome `set_led_client`. Ele é um Service Client do `set_led` e simula o ciclo da bateria:
+
+| Elemento | Configuração |
+|---|---|
+| Nome do Node | `set_led_client` |
+| Service Client | `SetLed` com o nome `set_led` |
+| Nível da bateria | `battery_level_`, com os valores `"full"` (cheia) e `"empty"` (vazia) |
+| Estado inicial | `"full"` |
+| Timer | `4 segundos` com a bateria cheia e `6 segundos` com a bateria vazia |
+
+O envio da requisição segue o mesmo padrão do Client com OOP da seção 11: o método `call_set_led_service(led_number, state)` monta a Request e a envia com `call_async()`, e o callback `callback_call_set_led()`, associado com `partial`, exibe o resultado no terminal.
+
+![Início do Node battery](images/46-inicio-do-node-battery.jpg)
+
+A lógica do ciclo está no método `publish_set_led()`, chamado pelo Timer. Com a bateria cheia (`"full"`), ele envia uma requisição para ligar o LED 3, indicador da bateria, destrói o Timer atual, cria um novo de 6 segundos, referente à recarga, e muda o nível para `"empty"`. Com a bateria vazia, envia uma requisição para desligar o LED 3, destrói o Timer, cria um novo de 4 segundos e volta o nível para `"full"`.
+
+Para alternar entre os intervalos de 4 e 6 segundos, o Timer atual é destruído com `destroy_timer()` e um novo é criado com o novo período.
+
+![Lógica do ciclo da bateria e função main](images/47-logica-da-bateria-e-main.jpg)
+
+### 15.4. Compilação e execução
+
+Como o `my_py_pkg` depende do `my_robot_interfaces`, o pacote de interfaces foi compilado primeiro e, em seguida, o `my_py_pkg`, com os executáveis `led_panel_executable` e `battery_executable` registrados no `setup.py`.
+
+```bash
+colcon build --packages-select my_robot_interfaces
+colcon build --packages-select my_py_pkg
+```
+
+![Compilação dos pacotes my_robot_interfaces e my_py_pkg](images/48-compilacao-dos-dois-pacotes.jpg)
+
+Os dois Nodes foram executados em terminais separados e, em um terceiro terminal, o Topic `led_panel_state` foi monitorado:
+
+```bash
+ros2 run my_py_pkg led_panel_executable
+ros2 run my_py_pkg battery_executable
+ros2 topic echo /led_panel_state
+```
+
+O `led_panel` exibiu a mensagem de inicialização, e o `battery` registrou o resultado de cada requisição. Pelos timestamps registrados, o LED 3 foi ligado (`state 1`), desligado 6 segundos depois (`state 0`) e ligado novamente 4 segundos depois (`state 1`), todas as vezes com `success` igual a `True`. No `echo`, a lista `led_states` passou de `0, 0, 0` para `0, 0, 1` quando o LED 3 foi ligado, confirmando que o Service alterou o estado publicado pelo Topic.
+
+![Execução dos Nodes led_panel e battery e monitoramento de led_panel_state](images/49-execucao-do-led-panel-e-da-battery.jpg)
 
 ## Atualização do registro
 

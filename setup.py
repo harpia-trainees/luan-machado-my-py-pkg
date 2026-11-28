@@ -29,6 +29,12 @@ setup(
             'smartphone_executable = my_py_pkg.smartphone:main',
             'number_publisher_executable = my_py_pkg.number_publisher:main',
             'number_counter_executable = my_py_pkg.number_counter:main',
+            'add_two_ints_server_executable = my_py_pkg.add_two_ints_server:main',
+            'add_two_ints_client_no_oop_executable = my_py_pkg.add_two_ints_client_no_oop:main',
+            'add_two_ints_client_executable = my_py_pkg.add_two_ints_client:main',
+            "hardware_status_publisher_executable = my_py_pkg.hardware_status_publisher:main",
+            "led_panel_executable = my_py_pkg.led_panel:main",
+            "battery_executable = my_py_pkg.battery:main",
         ],
     },
 )
