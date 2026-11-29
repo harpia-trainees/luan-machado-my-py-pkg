@@ -29,6 +29,10 @@ O desenvolvimento foi realizado com ROS 2 Jazzy em um container Docker, utilizan
   - [15.2. Node `led_panel`](#152-node-led_panel)
   - [15.3. Node `battery`](#153-node-battery)
   - [15.4. Compilação e execução](#154-compilação-e-execução)
+- [16. Declaração e uso de Parâmetros em um Node Python](#16-declaração-e-uso-de-parâmetros-em-um-node-python)
+- [17. Arquivos YAML de Parâmetros](#17-arquivos-yaml-de-parâmetros)
+- [18. Callback de alteração de Parâmetros](#18-callback-de-alteração-de-parâmetros)
+- [19. Alteração de Parâmetros em tempo de execução](#19-alteração-de-parâmetros-em-tempo-de-execução)
 - [Atualização do registro](#atualização-do-registro)
 
 ## 1. Criação do pacote Python
@@ -514,6 +518,134 @@ ros2 topic echo /led_panel_state
 O `led_panel` exibiu a mensagem de inicialização, e o `battery` registrou o resultado de cada requisição. Pelos timestamps registrados, o LED 3 foi ligado (`state 1`), desligado 6 segundos depois (`state 0`) e ligado novamente 4 segundos depois (`state 1`), todas as vezes com `success` igual a `True`. No `echo`, a lista `led_states` passou de `0, 0, 0` para `0, 0, 1` quando o LED 3 foi ligado, confirmando que o Service alterou o estado publicado pelo Topic.
 
 ![Execução dos Nodes led_panel e battery e monitoramento de led_panel_state](images/49-execucao-do-led-panel-e-da-battery.jpg)
+
+## 16. Declaração e uso de Parâmetros em um Node Python
+
+Até aqui, valores como o número publicado e o período do Timer estavam fixos no código, e qualquer mudança exigia editar o arquivo e recompilar o pacote. Os Parâmetros resolvem isso: são valores de configuração pertencentes a um Node, definidos no momento em que ele é iniciado, sem modificar o código.
+
+Para experimentar esse recurso, o Node `number_publisher`, criado na Atividade Prática 02, foi alterado para declarar dois Parâmetros no construtor com `declare_parameter()`, que recebe o nome do Parâmetro e seu valor padrão:
+
+| Parâmetro | Tipo | Valor padrão | Uso |
+|---|---|---|---|
+| `number` | inteiro | `2` | Valor publicado no Topic `number` |
+| `timer_period` | real | `1.0` | Período do Timer, em segundos |
+
+O tipo de cada Parâmetro é definido pelo valor padrão: como `timer_period` foi declarado com `1.0`, ele é um número real, e não inteiro.
+
+O Timer passou a ser criado com `self.get_parameter("timer_period").value`, e o método `publish_number()` passou a preencher `msg.data` com `self.get_parameter("number").value`. O `.value` é necessário porque `get_parameter()` retorna um objeto `Parameter`, e não o valor diretamente.
+
+![Declaração dos Parâmetros no number_publisher](images/50-declaracao-de-parametros.jpg)
+
+Executado sem argumentos, o Node utiliza os valores padrão e publica `2` a cada segundo. O traceback exibido no terminal é apenas o encerramento do Node com `Ctrl+C` (`KeyboardInterrupt`), e não um erro.
+
+![Execução com os valores padrão dos Parâmetros](images/51-execucao-com-valores-padrao.jpg)
+
+Os valores podem ser definidos na linha de comando com `-p`, após `--ros-args`, no formato `nome:=valor`:
+
+```bash
+ros2 run my_py_pkg number_publisher_executable --ros-args -p number:=12 -p timer_period:=0.5
+```
+
+Com isso, o mesmo executável passou a publicar `12` a cada 0,5 segundo, sem nenhuma alteração no código.
+
+![Execução com Parâmetros definidos na linha de comando](images/52-execucao-com-parametros-na-linha-de-comando.jpg)
+
+## 17. Arquivos YAML de Parâmetros
+
+Quando há muitos Parâmetros, passá-los um a um com `-p` se torna pouco prático. A alternativa é reuni-los em um arquivo YAML. Para isso, foi criada a pasta `yaml_params` dentro de `src`:
+
+```bash
+cd /ros2_ws/src
+mkdir yaml_params
+cd yaml_params/
+```
+
+![Criação da pasta yaml_params](images/53-criacao-da-pasta-yaml-params.jpg)
+
+Nela, foi criado o arquivo `number_params.yaml`, com a seguinte estrutura:
+
+| Nível | Conteúdo | Função |
+|---|---|---|
+| 1 | `/number_publisher:` | Nome do Node ao qual os Parâmetros pertencem |
+| 2 | `ros__parameters:` | Palavra-chave fixa, escrita com dois `_` |
+| 3 | `number: 12` e `timer_period: 0.5` | Parâmetros e seus valores |
+
+Como no YAML a hierarquia é definida pela indentação, cada nível fica deslocado em relação ao anterior.
+
+![Arquivo number_params.yaml](images/54-arquivo-yaml-de-parametros.jpg)
+
+O arquivo é carregado com `--params-file`, seguido do seu caminho:
+
+```bash
+ros2 run my_py_pkg number_publisher_executable --ros-args --params-file /ros2_ws/src/yaml_params/number_params.yaml
+```
+
+O `echo` passou a mostrar o valor `12`, e o `ros2 topic hz /number` mediu uma taxa média de `2.000` publicações por segundo, com intervalos de `0.500s`, confirmando que o `timer_period` de `0.5` foi aplicado.
+
+![Execução com o arquivo YAML e medição da frequência com ros2 topic hz](images/55-execucao-com-arquivo-yaml-e-topic-hz.jpg)
+
+Um mesmo arquivo YAML pode conter Parâmetros de vários Nodes. O arquivo foi alterado para conter duas seções, uma para cada instância:
+
+| Node | `number` | `timer_period` |
+|---|---|---|
+| `number_publisher1` | `12` | `0.5` |
+| `number_publisher2` | `67` | `1.0` |
+
+![Arquivo YAML com Parâmetros para dois Nodes](images/56-yaml-com-dois-nodes.jpg)
+
+As duas instâncias foram iniciadas com o mesmo arquivo, usando o remapeamento `__node` visto na seção 7 para que cada uma tivesse o nome correspondente a uma seção do YAML:
+
+```bash
+ros2 run my_py_pkg number_publisher_executable --ros-args -r __node:=number_publisher1 --params-file /ros2_ws/src/yaml_params/number_params.yaml
+ros2 run my_py_pkg number_publisher_executable --ros-args -r __node:=number_publisher2 --params-file /ros2_ws/src/yaml_params/number_params.yaml
+```
+
+Como os dois Nodes publicam no mesmo Topic `number`, o `echo` mostrou os valores `12` e `67` intercalados. O `12` aparece duas vezes para cada `67`, já que o `number_publisher1` publica a cada 0,5 segundo e o `number_publisher2`, a cada 1 segundo.
+
+![Execução de dois Nodes com o mesmo arquivo YAML](images/57-execucao-de-dois-nodes-com-yaml.jpg)
+
+## 18. Callback de alteração de Parâmetros
+
+Até aqui, os Parâmetros eram lidos apenas no momento em que o Node é iniciado. Para que o Node também reaja a alterações feitas com ele em execução, foi registrado um callback de Parâmetros.
+
+Para a tipagem do callback, foi importada a classe `Parameter`:
+
+```python
+from rclpy.parameter import Parameter
+```
+
+![Import da classe Parameter](images/58-import-de-parameter.jpg)
+
+No construtor, logo após a declaração dos Parâmetros, o método `parameters_callback()` foi registrado com `add_post_set_parameters_callback()`. Esse callback é chamado depois que um ou mais Parâmetros são alterados com sucesso.
+
+![Registro do callback de Parâmetros](images/59-registro-do-callback-de-parametros.jpg)
+
+O callback recebe a lista de Parâmetros alterados e percorre cada um deles:
+
+| Parâmetro | Ação |
+|---|---|
+| `number` | Armazena o novo valor em `self.number_` e registra a alteração no terminal |
+| `timer_period` | Cancela o Timer atual com `cancel()`, cria um novo com o período atualizado e registra a alteração no terminal |
+
+Ao final, o callback registra a mensagem `Parameter values updated.`.
+
+![Implementação do parameters_callback](images/60-implementacao-do-callback-de-parametros.jpg)
+
+## 19. Alteração de Parâmetros em tempo de execução
+
+Com o callback registrado e o pacote recompilado, os Parâmetros foram alterados com o Node já em execução, por meio do comando `ros2 param set`, que recebe o nome do Node, o nome do Parâmetro e o novo valor.
+
+O `number_publisher` foi iniciado com os valores padrão e, enquanto publicava `2`, o Parâmetro `number` foi alterado em outro terminal:
+
+![number_publisher publicando o valor padrão](images/61-antes-do-ros2-param-set.jpg)
+
+```bash
+ros2 param set /number_publisher number 9
+```
+
+O comando retornou `Set parameter successful`, e o `echo` passou de `2` para `9`. A mudança tem efeito imediato porque `publish_number()` consulta o Parâmetro com `get_parameter()` a cada publicação. No terminal do Node, o callback registrou as mensagens `Parameter 'number' updated to 9.` e `Parameter values updated.`, confirmando que foi chamado logo após a alteração.
+
+![Alteração do Parâmetro number com ros2 param set](images/62-execucao-do-ros2-param-set.jpg)
 
 ## Atualização do registro
 
