@@ -33,6 +33,13 @@ O desenvolvimento foi realizado com ROS 2 Jazzy em um container Docker, utilizan
 - [17. Arquivos YAML de Parâmetros](#17-arquivos-yaml-de-parâmetros)
 - [18. Callback de alteração de Parâmetros](#18-callback-de-alteração-de-parâmetros)
 - [19. Alteração de Parâmetros em tempo de execução](#19-alteração-de-parâmetros-em-tempo-de-execução)
+- [20. Criação do pacote de bringup](#20-criação-do-pacote-de-bringup)
+- [21. Launch File em XML](#21-launch-file-em-xml)
+- [22. Launch File em Python e inclusão em XML](#22-launch-file-em-python-e-inclusão-em-xml)
+- [23. Nomes e remapeamentos no Launch File](#23-nomes-e-remapeamentos-no-launch-file)
+- [24. Parâmetros no Launch File](#24-parâmetros-no-launch-file)
+- [25. Namespaces](#25-namespaces)
+- [26. Atividade Prática 06: orquestração multi-nó com Launch Files](#26-atividade-prática-06-orquestração-multi-nó-com-launch-files)
 - [Atualização do registro](#atualização-do-registro)
 
 ## 1. Criação do pacote Python
@@ -646,6 +653,376 @@ ros2 param set /number_publisher number 9
 O comando retornou `Set parameter successful`, e o `echo` passou de `2` para `9`. A mudança tem efeito imediato porque `publish_number()` consulta o Parâmetro com `get_parameter()` a cada publicação. No terminal do Node, o callback registrou as mensagens `Parameter 'number' updated to 9.` e `Parameter values updated.`, confirmando que foi chamado logo após a alteração.
 
 ![Alteração do Parâmetro number com ros2 param set](images/62-execucao-do-ros2-param-set.jpg)
+
+## 20. Criação do pacote de bringup
+
+Até aqui, cada Node era iniciado em um terminal próprio com `ros2 run`. Em uma aplicação com vários Nodes isso se torna trabalhoso, e os Launch Files resolvem esse problema: são arquivos que iniciam e configuram vários Nodes com um único comando.
+
+Os Launch Files ficam em um pacote próprio, o pacote de bringup, cujo nome segue a convenção `<nome do robô>_bringup`. Assim como o pacote de interfaces (seção 12), ele tem uma única responsabilidade, que é iniciar a aplicação, e por isso não contém código dos Nodes. Foi criado o pacote `my_robot_bringup`:
+
+```bash
+cd /ros2_ws/src
+ros2 pkg create my_robot_bringup
+```
+
+![Criação do pacote my_robot_bringup](images/63-criacao-do-pacote-de-bringup.jpg)
+
+Como o pacote não possui código-fonte, as pastas `include/` e `src/`, geradas por padrão, foram removidas, e foi criada a pasta `launch/`, onde ficarão os Launch Files:
+
+```bash
+cd my_robot_bringup
+rm -r include/ src/
+mkdir launch
+```
+
+![Remoção das pastas include e src](images/64-remocao-de-include-e-src.jpg)
+
+![Criação da pasta launch](images/65-criacao-da-pasta-launch.jpg)
+
+No `CMakeLists.txt`, a pasta `launch` foi instalada com o comando `install(DIRECTORY ...)`, que copia a pasta para o diretório `share` do pacote. Isso é necessário porque o `ros2 launch` procura os arquivos no pacote instalado, e não na pasta `src`.
+
+```cmake
+install(DIRECTORY
+  launch
+  DESTINATION share/${PROJECT_NAME}/
+)
+```
+
+![Instalação da pasta launch no CMakeLists.txt](images/66-instalacao-da-pasta-launch-no-cmakelists.jpg)
+
+No `package.xml`, foram declaradas dependências de execução (`<exec_depend>`) dos pacotes cujos Nodes poderão ser iniciados pelos Launch Files, `my_py_pkg` e `my_cpp_pkg`. Elas são de execução, e não de compilação, porque o pacote de bringup só precisa que esses pacotes estejam instalados quando a aplicação for iniciada.
+
+![Dependências de execução no package.xml](images/67-dependencias-de-execucao-no-package-xml.jpg)
+
+## 21. Launch File em XML
+
+Foi criado o arquivo `number_app.launch.xml` na pasta `launch/`, com o nome seguindo o padrão `<nome>.launch.xml`. Ele inicia os dois Nodes da Atividade Prática 02, o `number_publisher` e o `number_counter`.
+
+```xml
+<launch>
+    <node pkg="my_py_pkg" exec="number_publisher_executable" />
+    <node pkg="my_py_pkg" exec="number_counter_executable" />
+</launch>
+```
+
+Todo Launch File em XML tem a tag `<launch>` como raiz, e cada Node é uma tag `<node>` com dois atributos: `pkg`, com o nome do pacote, e `exec`, com o nome do executável registrado no `setup.py`, o mesmo utilizado no `ros2 run`.
+
+![Launch File number_app.launch.xml](images/68-launch-file-xml.jpg)
+
+Como o arquivo é copiado para a pasta `install`, o pacote precisa ser recompilado a cada alteração nos Launch Files. Em seguida, a aplicação foi iniciada com `ros2 launch`, que recebe o nome do pacote e o nome do arquivo:
+
+```bash
+colcon build --packages-select my_robot_bringup
+ros2 launch my_robot_bringup number_app.launch.xml
+```
+
+O `ros2 launch` informou o PID de cada processo, e as mensagens de inicialização do `number_publisher` e do `number_counter` apareceram no mesmo terminal, sem a necessidade de abrir um terminal para cada Node.
+
+![Execução do Launch File em XML](images/69-execucao-do-launch-file-xml.jpg)
+
+## 22. Launch File em Python e inclusão em XML
+
+O mesmo Launch File também pode ser escrito em Python, no arquivo `number_app.launch.py`. Nesse formato, o arquivo precisa conter a função `generate_launch_description()`, que cria um `LaunchDescription`, adiciona os Nodes a ele com `add_action()` e o retorna.
+
+```python
+from launch import LaunchDescription
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    ld = LaunchDescription()
+
+    number_publisher = Node(
+        package='my_py_pkg',
+        executable='number_publisher_executable'
+    )
+
+    number_counter = Node(
+        package='my_py_pkg',
+        executable='number_counter_executable'
+    )
+
+    ld.add_action(number_publisher)
+    ld.add_action(number_counter)
+
+    return ld
+```
+
+Os atributos `pkg` e `exec` do XML correspondem a `package` e `executable` no Python. O XML é mais enxuto e declarativo, enquanto o Python permite usar a linguagem completa, com variáveis, cálculo de caminhos e lógica.
+
+![Launch File number_app.launch.py](images/70-launch-file-python.jpg)
+
+Após recompilar o pacote, o Launch File foi executado da mesma forma, trocando apenas a extensão:
+
+```bash
+ros2 launch my_robot_bringup number_app.launch.py
+```
+
+![Execução do Launch File em Python](images/71-execucao-do-launch-file-python.jpg)
+
+Um Launch File também pode incluir outro, inclusive de formato diferente. O arquivo `number_app_from_python.launch.xml` inclui o Launch File em Python com a tag `<include>`. O trecho `$(find-pkg-share my_robot_bringup)` é substituído pelo caminho da pasta `share` do pacote instalado, o que evita escrever caminhos absolutos.
+
+```xml
+<launch>
+    <include file="$(find-pkg-share my_robot_bringup)/launch/number_app.launch.py" />
+</launch>
+```
+
+![Launch File XML que inclui o Launch File em Python](images/72-include-do-launch-file-python-no-xml.jpg)
+
+Ao executar `ros2 launch my_robot_bringup number_app_from_python.launch.xml`, os dois Nodes foram iniciados normalmente.
+
+![Execução do Launch File que inclui o Launch File em Python](images/73-execucao-do-include.jpg)
+
+## 23. Nomes e remapeamentos no Launch File
+
+Na seção 7, o nome do Node e os Topics foram alterados na linha de comando, com `-r __node:=...` e `-r robot_news:=...`. Nos Launch Files, o mesmo é feito de forma permanente, sem digitar os argumentos a cada execução:
+
+| Função | XML | Python |
+|---|---|---|
+| Nome do Node | atributo `name` | argumento `name` |
+| Remapeamento | tag `<remap from="..." to="..."/>` dentro de `<node>` | argumento `remappings=[('from', 'to')]` |
+
+Primeiro, os Nodes receberam os nomes `my_number_publisher` e `my_number_counter`:
+
+![Atributo name nos Nodes do Launch File XML](images/74-nomes-dos-nodes-no-launch-file-xml.jpg)
+
+Em seguida, o Topic `/number` foi remapeado para `/my_number`. O remapeamento foi aplicado nos dois Nodes, pois o `number_publisher` publica nesse Topic e o `number_counter` se inscreve nele. Se apenas um dos lados fosse remapeado, os Nodes deixariam de se comunicar.
+
+![Remapeamento do Topic number no Launch File XML](images/75-remapeamento-no-launch-file-xml.jpg)
+
+Com a aplicação em execução, o `ros2 topic list` mostrou `/my_number` no lugar de `/number`, além de `/number_count`, que não foi remapeado.
+
+![Lista de Topics após o remapeamento](images/76-topics-apos-o-remapeamento.jpg)
+
+A versão em Python utiliza `name` e `remappings`:
+
+```python
+number_publisher = Node(
+    package='my_py_pkg',
+    executable='number_publisher_executable',
+    name='my_number_publisher',
+    remappings=[('/number', '/my_number')]
+)
+```
+
+![Nomes e remapeamentos no Launch File Python](images/77-nomes-e-remapeamentos-no-launch-file-python.jpg)
+
+## 24. Parâmetros no Launch File
+
+Os Parâmetros da seção 16 também podem ser definidos no Launch File. A forma mais direta é escrevê-los dentro do próprio Node, com a tag `<param name="..." value="..."/>` no XML ou com uma lista de dicionários em `parameters` no Python. Foram usados os mesmos valores padrão do `number_publisher`, `2` e `1.0`.
+
+![Parâmetros dentro do Launch File XML](images/78-parametros-no-launch-file-xml.jpg)
+
+```python
+parameters=[
+    {'number': 2},
+    {'timer_period': 1.0}
+]
+```
+
+![Parâmetros dentro do Launch File Python](images/79-parametros-no-launch-file-python.jpg)
+
+Com essa configuração, o `ros2 topic echo my_number` continuou mostrando o valor `2`. Como os valores são iguais aos padrões do Node, o resultado não muda, mas agora quem define esses valores é o Launch File.
+
+![Execução com os Parâmetros definidos no Launch File](images/80-execucao-com-parametros-do-launch-file.jpg)
+
+Com muitos Parâmetros, é melhor usar um arquivo YAML, como na seção 17. Foi criada a pasta `config/` no pacote de bringup, e a pasta foi adicionada ao `install(DIRECTORY ...)` do `CMakeLists.txt`, ao lado de `launch`, para que seja instalada junto com ela.
+
+```cmake
+install(DIRECTORY
+  launch config
+  DESTINATION share/${PROJECT_NAME}/
+)
+```
+
+![Instalação da pasta config no CMakeLists.txt](images/81-instalacao-da-pasta-config-no-cmakelists.jpg)
+
+O arquivo `number_app.yaml` segue a mesma estrutura da seção 17. A chave de nível 1 é o nome do Node, que agora é o nome definido no Launch File (`my_number_publisher`).
+
+```yaml
+/my_number_publisher:
+  ros__parameters:
+    number: 2
+    timer_period: 1.0
+```
+
+![Arquivo number_app.yaml](images/82-arquivo-yaml-de-parametros-do-launch-file.jpg)
+
+No XML, o arquivo foi carregado com `<param from="..."/>`, e as tags com valores fixos foram comentadas:
+
+```xml
+<param from="$(find-pkg-share my_robot_bringup)/config/number_app.yaml"/>
+```
+
+![Arquivo YAML carregado no Launch File XML](images/83-yaml-no-launch-file-xml.jpg)
+
+No Python, o caminho do arquivo é montado com `get_package_share_directory()`, da biblioteca `ament_index_python`, que equivale ao `find-pkg-share` do XML, e com `os.path.join()`. O resultado é passado em `parameters=[param_config]`.
+
+```python
+from ament_index_python.packages import get_package_share_directory
+import os
+
+param_config = os.path.join(get_package_share_directory('my_robot_bringup'),
+                            'config', 'number_app.yaml')
+```
+
+![Arquivo YAML carregado no Launch File Python](images/84-yaml-no-launch-file-python.jpg)
+
+## 25. Namespaces
+
+Um namespace é um prefixo adicionado ao nome do Node e aos nomes relativos que ele cria, como os de Topics e Services. O nome completo do Node passa a ser `<namespace>/<nome>`.
+
+Na linha de comando, o namespace é definido com o remapeamento `__ns`. Ao executar o `number_publisher` com `-r __ns:=/test`, o `ros2 node list` mostrou o Node como `/test/number_publisher`, e o nome do logger também passou a incluir o namespace (`test.number_publisher`).
+
+```bash
+ros2 run my_py_pkg number_publisher_executable --ros-args -r __ns:=/test
+ros2 node list
+```
+
+![Node executado com namespace na linha de comando](images/85-namespace-na-linha-de-comando.jpg)
+
+No Launch File, o namespace é definido pelo atributo `namespace` no XML ou pelo argumento `namespace` no Python. Foi usado o namespace `/abc` nos dois Nodes:
+
+```xml
+<node pkg="my_py_pkg" exec="number_publisher_executable" name="my_number_publisher" namespace="/abc">
+    <remap from="number" to="my_number"/>
+    ...
+</node>
+```
+
+![Namespace no Launch File XML](images/86-namespace-no-launch-file-xml.jpg)
+
+```python
+number_publisher = Node(
+    package='my_py_pkg',
+    executable='number_publisher_executable',
+    namespace='/abc',
+    name='my_number_publisher',
+    remappings=[('number', 'my_number')],
+    parameters=[param_config]
+)
+```
+
+![Namespace no Launch File Python](images/87-namespace-no-launch-file-python.jpg)
+
+**Atenção à barra `/`.** Nos remapeamentos da seção 23, os nomes eram escritos com barra (`/number` e `/my_number`). Em ROS 2, um nome que começa com `/` é absoluto, e por isso o namespace não é atribuído a ele. Ao adicionar `/` antes do nome no código, o namespace é bloqueado. Para que o namespace seja aplicado, os remapeamentos foram reescritos como nomes relativos, `number` e `my_number`, sem a barra, e o Topic passa a ser `/abc/my_number`.
+
+### 25.1. Por que usar Namespaces em vez de renomear Nodes?
+
+Como foi visto na seção 7, também é possível renomear um Node na execução com `__node`, e remapear seus Topics um a um. Isso funciona, mas os Namespaces resolvem problemas que o simples renomear não resolve:
+
+| Aspecto | Renomear (`__node` / `name`) | Namespace (`__ns` / `namespace`) |
+|---|---|---|
+| O que é alterado | Apenas o nome do próprio Node | O nome do Node e todos os nomes relativos que ele cria (Topics, Services) |
+| Separar duas instâncias do mesmo robô | Exige inventar um nome único para cada Node e remapear cada Topic manualmente | Basta um prefixo por robô, sem alterar os nomes originais |
+| Nomes resultantes | Nomes planos, como `camera_robo1` e `camera_robo2`, em que a organização depende de uma convenção seguida à mão | Nomes hierárquicos, como `/robo1/camera` e `/robo2/camera`, em que o mesmo nome de Node pode se repetir em namespaces diferentes |
+| Reaproveitamento | A cada novo robô é preciso editar nomes e remapeamentos | O mesmo Launch File e o mesmo código servem para todos os robôs, mudando só o namespace |
+
+Em resumo, o nome diz o que o Node faz, enquanto o namespace diz a qual grupo ou robô ele pertence. Em uma aplicação com muitos Nodes e Topics, mudar um único prefixo é mais simples e menos sujeito a erros do que renomear e remapear cada elemento. As duas técnicas se complementam: um Node pode ter um nome próprio e estar dentro de um namespace.
+
+## 26. Atividade Prática 06: orquestração multi-nó com Launch Files
+
+Nesta atividade, o Node `robot_news_station` da seção 3 passou a receber o nome do robô por Parâmetro, e Launch Files foram criados para iniciar, com um único comando, cinco estações com nomes de robôs diferentes e um `smartphone` que recebe as notícias de todas elas. O fluxo é o seguinte:
+
+```text
+robot_news_station_Giskard ──┐
+robot_news_station_Daneel  ──┤
+robot_news_station_R2D2    ──┼──  /robot_news  ──  /smartphone
+robot_news_station_C3PO    ──┤
+robot_news_station_BB8     ──┘
+```
+
+### 26.1. Parâmetros no Node `robot_news_station`
+
+O Node foi alterado para declarar dois Parâmetros, utilizando o que foi visto nas seções 16 e 18:
+
+| Parâmetro | Tipo | Valor padrão | Uso |
+|---|---|---|---|
+| `name` | string | `"R2-D2"` | Nome do robô utilizado nas mensagens |
+| `timer_period` | real | `0.5` | Período do Timer, em segundos |
+
+![Import da classe Parameter no robot_news_station](images/88-import-de-parameter-no-robot-news-station.jpg)
+
+O valor de `name` é guardado em `self.robot_name`, e o Timer passou a ser criado com o valor de `timer_period`. O callback de Parâmetros foi registrado logo após a declaração dos Parâmetros.
+
+![Declaração dos Parâmetros no robot_news_station](images/89-declaracao-dos-parametros-no-robot-news-station.jpg)
+
+O método `publish_news()` passou a montar a mensagem com o nome do robô: `"Hi, this is " + self.robot_name + " bringing you the latest news!"`.
+
+![Timer, registro do callback e publish_news](images/90-timer-e-registro-do-callback-no-robot-news-station.jpg)
+
+O `parameters_callback()` trata as alterações dos dois Parâmetros: quando `name` muda, atualiza `self.robot_name`, e quando `timer_period` muda, cancela o Timer atual e cria outro com o novo período.
+
+![parameters_callback do robot_news_station](images/91-callback-de-parametros-no-robot-news-station.jpg)
+
+### 26.2. Arquivo YAML de Parâmetros
+
+No arquivo `radio_config.yaml`, na pasta `config/`, foi criada uma seção para cada estação. A chave de cada seção é o nome do Node definido nos Launch Files, e o Parâmetro `name` recebe o nome do robô:
+
+| Node | `name` |
+|---|---|
+| `robot_news_station_Giskard` | `"Giskard"` |
+| `robot_news_station_Daneel` | `"Daneel"` |
+| `robot_news_station_R2D2` | `"R2D2"` |
+| `robot_news_station_C3PO` | `"C-3PO"` |
+| `robot_news_station_BB8` | `"BB-8"` |
+
+Todos os Nodes carregam o mesmo arquivo, mas cada um utiliza somente a seção que corresponde ao seu nome.
+
+![Arquivo radio_config.yaml](images/92-arquivo-radio-config-yaml.jpg)
+
+### 26.3. Launch File em XML
+
+O arquivo `radio.launch.xml` contém cinco tags `<node>` com o mesmo executável, `robot_news_station_executable`, e nomes diferentes, cada uma carregando o `radio_config.yaml` com `<param from="..."/>`. A última tag inicia o `smartphone_executable`, sem nome definido e sem Parâmetros.
+
+![Launch File radio.launch.xml](images/93-launch-file-radio-xml.jpg)
+
+Após compilar o pacote `my_robot_bringup`, o Launch File foi executado:
+
+```bash
+colcon build --packages-select my_robot_bringup
+ros2 launch my_robot_bringup radio.launch.xml
+```
+
+![Compilação do pacote my_robot_bringup](images/94-compilacao-do-pacote-de-bringup.jpg)
+
+O `ros2 launch` iniciou seis processos, cinco estações e o `smartphone`, e cada estação registrou a mensagem de inicialização com o seu nome, como `robot_news_station_BB8` e `robot_news_station_Giskard`. O `smartphone` também iniciou e passou a registrar as notícias recebidas.
+
+![Execução do radio.launch.xml](images/95-execucao-do-radio-launch-xml.jpg)
+
+O `rqt_graph` confirmou a topologia esperada: as cinco estações publicam no Topic `/robot_news`, e o `/smartphone` se inscreve nele.
+
+![rqt_graph com as cinco estações e o smartphone](images/96-rqt-graph-do-radio-launch-xml.jpg)
+
+### 26.4. Launch File em Python
+
+O mesmo Launch File foi escrito em Python, no arquivo `radio.launch.py`. O caminho do YAML é montado uma única vez em `param_config`, com `os.path.join()` e `get_package_share_directory()`, e reaproveitado por todos os Nodes com `parameters=[param_config]`. Cada estação é um `Node` com o mesmo `executable` e um `name` diferente, e todos são adicionados ao `LaunchDescription` com `add_action()`.
+
+![Início do radio.launch.py](images/97-inicio-do-radio-launch-py.jpg)
+
+![Final do radio.launch.py](images/98-final-do-radio-launch-py.jpg)
+
+```bash
+ros2 launch my_robot_bringup radio.launch.py
+```
+
+![Execução do radio.launch.py](images/99-execucao-do-radio-launch-py.jpg)
+
+O `rqt_graph` apresentou o mesmo grafo do Launch File em XML, com as cinco estações, o Topic `/robot_news` e o `/smartphone`.
+
+![rqt_graph do radio.launch.py](images/100-rqt-graph-do-radio-launch-py.jpg)
+
+### 26.5. Inclusão do Launch File Python em um Launch File XML
+
+Por fim, como na seção 22, foi criado o `radio_from_python.launch.xml`, que inclui o `radio.launch.py` com `<include>`:
+
+```xml
+<launch>
+    <include file="$(find-pkg-share my_robot_bringup)/launch/radio.launch.py" />
+</launch>
+```
+
+![Launch File XML que inclui o radio.launch.py](images/101-include-do-radio-launch-py-no-xml.jpg)
 
 ## Atualização do registro
 
